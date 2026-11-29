@@ -16,19 +16,16 @@ export const AuthBootstrap: React.FC<AuthBootstrapProps> = ({ children }) => {
   const dispatch = useAppDispatch();
   const authStatus = useAppSelector(selectAuthStatus);
 
-  // 1. Fetch CSRF token cookie first
+  // 1. Fetch CSRF token cookie
   const { isLoading: isCsrfLoading } = useGetCsrfQuery();
 
-  // 2. Fetch current session (Me)
+  // 2. Fetch current session (Me) — runs in parallel with CSRF query to avoid sequential waterfall lag
   const {
     data: meData,
     error: meError,
     isLoading: isMeLoading,
     isSuccess: isMeSuccess,
-  } = useGetMeQuery(undefined, {
-    // Only query Me once CSRF has settled
-    skip: isCsrfLoading,
-  });
+  } = useGetMeQuery();
 
   useEffect(() => {
     if (isMeSuccess && meData) {

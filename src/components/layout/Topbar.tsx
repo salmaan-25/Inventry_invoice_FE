@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   AppBar,
   Toolbar,
@@ -36,6 +36,23 @@ export const Topbar: React.FC = () => {
 
   const [logout, { isLoading: isLoggingOut }] = useLogoutMutation();
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
+
+  // Cache branding in localStorage so the login page can read it without an API call
+  useEffect(() => {
+    if (company?.business_name) {
+      try {
+        localStorage.setItem(
+          'company_branding',
+          JSON.stringify({
+            business_name: company.business_name,
+            logo: company.logo ?? '',
+          })
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [company]);
 
   const handleLogoutConfirm = async () => {
     try {
