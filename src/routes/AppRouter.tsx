@@ -4,6 +4,7 @@ import { AppShell } from '../components/layout/AppShell';
 import { ProtectedRoute } from './ProtectedRoute';
 import { RoleRoute } from './RoleRoute';
 import { LoadingScreen } from '../components/common/LoadingScreen';
+import { RouteErrorBoundary } from '../components/feedback/RouteErrorBoundary';
 import { ROUTES } from '../constants/routes';
 import { ROLE } from '../constants/enums';
 
@@ -33,6 +34,7 @@ const NotFoundPage = lazy(() => import('../pages/system/NotFoundPage'));
 export const router = createBrowserRouter([
   {
     path: ROUTES.login,
+    errorElement: <RouteErrorBoundary />,
     element: (
       <Suspense fallback={<LoadingScreen />}>
         <LoginPage />
@@ -41,10 +43,12 @@ export const router = createBrowserRouter([
   },
   {
     path: '/',
+    errorElement: <RouteErrorBoundary />,
     element: <ProtectedRoute />,
     children: [
       {
         element: <AppShell />,
+        errorElement: <RouteErrorBoundary />,
         children: [
           {
             index: true,

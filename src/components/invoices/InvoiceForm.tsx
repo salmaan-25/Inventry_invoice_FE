@@ -32,7 +32,13 @@ import { useDebounce } from '../../hooks/useDebounce';
 import { useCalculateInvoiceMutation } from '../../store/api/invoicesApi';
 import { invoiceFormSchema } from '../../schemas/invoice';
 import { ROUTES } from '../../constants/routes';
-import { compareMoney, toFixed2, toFixed3 } from '../../utils/money';
+import {
+  compareMoney,
+  getNumericFieldError,
+  isValidDecimalInput,
+  toFixed2,
+  toFixed3,
+} from '../../utils/money';
 import type { Customer } from '../../types/api/customer';
 import type {
   InvoiceLineInput,
@@ -151,11 +157,27 @@ export const InvoiceForm: React.FC<InvoiceFormProps> = ({
   const debouncedInvoiceType = useDebounce(invoiceType, 350);
   const debouncedAdvance = useDebounce(advanceAmount, 350);
 
+  const advanceLiveError = getNumericFieldError(advanceAmount, {
+    allowZero: true,
+    allowEmpty: true,
+  });
+  const advanceError = advanceLiveError || errors.advance_amount;
+
   useEffect(() => {
+    const hasInvalidAdvance = Boolean(
+      getNumericFieldError(debouncedAdvance, { allowZero: true, allowEmpty: true })
+    );
+    if (hasInvalidAdvance) {
+      return;
+    }
+
     const validLines = debouncedLines.filter(
       (line) =>
         (line.description || line.product_name || (line.product && line.product > 0)) &&
-        compareMoney(line.quantity, '0') > 0
+        isValidDecimalInput(line.quantity) &&
+        compareMoney(line.quantity, '0') > 0 &&
+        (line.rate.trim() === '' ||
+          (isValidDecimalInput(line.rate) && compareMoney(line.rate, '0') >= 0))
     );
 
     if (validLines.length === 0) {
@@ -169,7 +191,7 @@ export const InvoiceForm: React.FC<InvoiceFormProps> = ({
     calculateInvoice({
       customer: debouncedCustomerId,
       invoice_type: debouncedInvoiceType,
-      advance_amount: debouncedAdvance || '0.00',
+      advance_amount: toFixed2(debouncedAdvance || '0.00'),
       lines: validLines.map((line) => ({
         product: line.product,
         product_name: line.product_name,
@@ -203,7 +225,14 @@ export const InvoiceForm: React.FC<InvoiceFormProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const formattedLines = lines
+    const hasInvalidLineNumbers = lines.some((line) =>
+      Boolean(
+        getNumericFieldError(line.quantity, { allowZero: false }) ||
+          getNumericFieldError(line.rate, { allowZero: true, allowEmpty: true })
+      )
+    );
+
+    const rawLines = lines
       .filter((line) => line.description || line.product_name || (line.product && line.product > 0))
       .map((line) => ({
         product: line.product || null,
@@ -212,12 +241,14 @@ export const InvoiceForm: React.FC<InvoiceFormProps> = ({
         hsn_sac: line.hsn_sac || '',
         unit_name: line.unit_name || 'PCS',
         gst_rate: invoiceType === 'NON_GST' ? '0' : line.gst_rate || '0',
-        quantity: toFixed3(line.quantity || '1.000'),
-        rate: toFixed2(line.rate || '0.00'),
+        quantity: line.quantity.trim(),
+        rate: line.rate.trim() === '' ? '0.00' : line.rate.trim(),
       }));
 
-    if (formattedLines.length === 0) {
-      const msg = 'Please enter at least one line item with a description and quantity.';
+    if (rawLines.length === 0) {
+      const msg = hasInvalidLineNumbers
+        ? 'Please fix the invalid numeric entries and enter at least one line item.'
+        : 'Please enter at least one line item with a description and quantity.';
       setErrors({ lines: msg });
       notifyError(msg);
       return;
@@ -228,7 +259,7 @@ export const InvoiceForm: React.FC<InvoiceFormProps> = ({
       customer: customer?.id ?? 0,
       invoice_date: invoiceDate,
       invoice_type: invoiceType,
-      advance_amount: advanceAmount || '0.00',
+      advance_amount: advanceAmount.trim() === '' ? '0.00' : advanceAmount.trim(),
       notes: notes || undefined,
       delivery_note: deliveryNote || undefined,
       delivery_note_date: deliveryNoteDate || null,
@@ -239,15 +270,17 @@ export const InvoiceForm: React.FC<InvoiceFormProps> = ({
       reference_no_date: referenceNoDate || undefined,
       other_references: otherReferences || undefined,
       terms_of_delivery: termsOfDelivery || undefined,
-      lines: formattedLines,
+      lines: rawLines,
     });
 
-    if (!result.success) {
+    if (!result.success || hasInvalidLineNumbers) {
       const fieldErrors: Record<string, string> = {};
-      result.error.errors.forEach((err) => {
-        const path = err.path.join('.');
-        fieldErrors[path] = err.message;
-      });
+      if (!result.success) {
+        result.error.errors.forEach((err) => {
+          const path = err.path.join('.');
+          fieldErrors[path] = err.message;
+        });
+      }
       setErrors(fieldErrors);
       if (fieldErrors.payment_terms) {
         setTransportExpanded(true);
@@ -256,13 +289,19 @@ export const InvoiceForm: React.FC<InvoiceFormProps> = ({
       return;
     }
 
+    const formattedLines = rawLines.map((line) => ({
+      ...line,
+      quantity: toFixed3(line.quantity),
+      rate: toFixed2(line.rate),
+    }));
+
     setErrors({});
     await onSubmit({
       invoice_number: invoiceNumber.trim() || undefined,
       customer: customer!.id,
       invoice_date: invoiceDate,
       invoice_type: invoiceType,
-      advance_amount: toFixed2(advanceAmount || '0.00'),
+      advance_amount: toFixed2(advanceAmount.trim() || '0.00'),
       notes: notes.trim() || undefined,
       delivery_note: deliveryNote.trim() || undefined,
       delivery_note_date: deliveryNoteDate || null,
@@ -397,10 +436,30 @@ export const InvoiceForm: React.FC<InvoiceFormProps> = ({
                 fullWidth
                 size="small"
                 value={advanceAmount}
-                onChange={(e) => setAdvanceAmount(e.target.value)}
-                onBlur={(e) => setAdvanceAmount(toFixed2(e.target.value || '0.00'))}
+                onChange={(e) => {
+                  setAdvanceAmount(e.target.value);
+                  if (errors.advance_amount) {
+                    setErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.advance_amount;
+                      return next;
+                    });
+                  }
+                }}
+                onBlur={(e) => {
+                  const trimmed = e.target.value.trim();
+                  if (trimmed === '') {
+                    setAdvanceAmount('0.00');
+                  } else if (isValidDecimalInput(trimmed) && Number(trimmed) >= 0) {
+                    setAdvanceAmount(toFixed2(trimmed));
+                  }
+                }}
                 placeholder="0.00"
-                helperText="Enter advance amount if client already paid; leave 0.00 if none."
+                inputProps={{ inputMode: 'decimal' }}
+                error={Boolean(advanceError)}
+                helperText={
+                  advanceError || 'Enter advance amount if client already paid; leave 0.00 if none.'
+                }
               />
             </Grid>
 
@@ -430,6 +489,16 @@ export const InvoiceForm: React.FC<InvoiceFormProps> = ({
         lines={lines}
         calculationLines={calculation?.lines}
         invoiceType={invoiceType}
+        errors={errors}
+        onClearError={(path) => {
+          if (errors[path]) {
+            setErrors((prev) => {
+              const next = { ...prev };
+              delete next[path];
+              return next;
+            });
+          }
+        }}
         onChange={(newLines) => {
           setLines(newLines);
           if (errors.lines) {

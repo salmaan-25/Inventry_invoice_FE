@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { GSTIN_REGEX, PHONE_REGEX } from '../constants/validation';
 import { MESSAGES } from '../constants/messages';
 import { isValidRange } from '../utils/date';
+import { isValidDecimalInput } from '../utils/money';
 
 export const gstinSchema = z
   .string()
@@ -38,13 +39,13 @@ export const dateRangeSchema = z
 export const moneyStringSchema = z
   .string()
   .trim()
-  .refine((val) => !Number.isNaN(Number(val)) && Number(val) >= 0, {
-    message: MESSAGES.validation.positiveNumber,
+  .refine((val) => isValidDecimalInput(val) && Number(val) >= 0, {
+    message: 'Enter a valid amount (numbers only, 0 or greater).',
   });
 
 export const quantityStringSchema = z
   .string()
   .trim()
-  .refine((val) => !Number.isNaN(Number(val)) && Number(val) > 0, {
-    message: MESSAGES.validation.positiveNumber,
+  .refine((val) => isValidDecimalInput(val) && Number(val) > 0, {
+    message: 'Enter a valid quantity (numbers only, greater than 0).',
   });

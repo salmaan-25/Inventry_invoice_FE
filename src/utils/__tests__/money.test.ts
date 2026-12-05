@@ -10,6 +10,8 @@ import {
   isZeroMoney,
   isPositiveMoney,
   isLessThanOrEqual,
+  isValidDecimalInput,
+  getNumericFieldError,
 } from '../money';
 
 describe('money utils (Decimal backed)', () => {
@@ -68,5 +70,23 @@ describe('money utils (Decimal backed)', () => {
     expect(isLessThanOrEqual('50.00', '100.00')).toBe(true);
     expect(isLessThanOrEqual('100.00', '100.00')).toBe(true);
     expect(isLessThanOrEqual('150.00', '100.00')).toBe(false);
+  });
+
+  it('validates decimal input and handles alphabetic strings safely without throwing', () => {
+    expect(isValidDecimalInput('10.50')).toBe(true);
+    expect(isValidDecimalInput('0')).toBe(true);
+    expect(isValidDecimalInput('abc')).toBe(false);
+    expect(isValidDecimalInput('12abc')).toBe(false);
+    expect(isValidDecimalInput('')).toBe(false);
+
+    expect(toFixed2('abc')).toBe('0.00');
+    expect(toFixed3('abc')).toBe('0.000');
+    expect(multiplyMoney('abc', '10')).toBe('0.00');
+    expect(compareMoney('abc', '0')).toBe(0);
+
+    expect(getNumericFieldError('abc', { allowZero: false })).toBe('Enter numbers only (e.g. 10 or 10.50).');
+    expect(getNumericFieldError('0', { allowZero: false })).toBe('Must be greater than 0.');
+    expect(getNumericFieldError('-5', { allowZero: true })).toBe('Amount cannot be negative.');
+    expect(getNumericFieldError('25.50', { allowZero: true })).toBeUndefined();
   });
 });

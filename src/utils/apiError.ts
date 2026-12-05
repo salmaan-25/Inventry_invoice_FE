@@ -156,6 +156,25 @@ export function parseApiError(error: unknown): ApiError {
       };
     }
 
+    if (error.status === 'PARSING_ERROR') {
+      const originalStatus =
+        'originalStatus' in error && typeof error.originalStatus === 'number'
+          ? error.originalStatus
+          : undefined;
+      const rawData = typeof error.data === 'string' ? error.data.trim() : '';
+      const isHtml = rawData.startsWith('<');
+      const fallback = originalStatus
+        ? getStatusFallbackMessage(originalStatus)
+        : 'The server returned an invalid or unexpected response.';
+
+      return {
+        code: resolveErrorCode(undefined, originalStatus),
+        detail: !isHtml && rawData !== '' ? rawData : fallback,
+        fieldErrors: {},
+        status: originalStatus,
+      };
+    }
+
     let payload = error.data;
 
     // Handle stringified JSON responses
@@ -257,6 +276,45 @@ export function parseApiError(error: unknown): ApiError {
 
 export function isSpecificApiError(error: ApiError, code: ApiErrorCode): boolean {
   return error.code === code;
+}
+
+/**
+ * Determines whether an API error represents a backend infrastructure / server / connectivity
+ * failure that should activate the global Backend Error Boundary screen (5xx, network unreachable,
+ * request timeout, or invalid non-JSON server response), while leaving normal 4xx validation and
+ * auth errors for inline/snackbar handling.
+ */
+export function isBackendBoundaryError(error: unknown): boolean {
+  if (!isObject(error) || !('status' in error)) {
+    return false;
+  }
+
+  const { status } = error;
+
+  if (status === 'FETCH_ERROR') {
+    const errText = 'error' in error && typeof error.error === 'string' ? error.error : '';
+    if (errText.includes('AbortError')) {
+      return false;
+    }
+    return true;
+  }
+
+  if (status === 'TIMEOUT_ERROR') {
+    return true;
+  }
+
+  if (status === 'PARSING_ERROR') {
+    const originalStatus =
+      'originalStatus' in error && typeof error.originalStatus === 'number'
+        ? error.originalStatus
+        : undefined;
+    if (originalStatus !== undefined && originalStatus >= 400 && originalStatus < 500) {
+      return false;
+    }
+    return true;
+  }
+
+  return typeof status === 'number' && status >= 500;
 }
 
 function isBlobLike(val: unknown): val is Blob {

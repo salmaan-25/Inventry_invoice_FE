@@ -8,7 +8,9 @@ import {
 import { APP_CONFIG } from '../../constants/config';
 import { ALL_API_TAGS } from '../../constants/tags';
 import { readCsrfToken } from '../../utils/csrf';
+import { isBackendBoundaryError, parseApiError } from '../../utils/apiError';
 import { sessionExpired } from '../slice/authSlice';
+import { setBackendError } from '../slice/uiSlice';
 
 const rawBaseQuery = fetchBaseQuery({
   baseUrl: APP_CONFIG.apiBaseUrl,
@@ -79,6 +81,15 @@ const baseQueryWithReauth: BaseQueryFn<
     // Handle 401 session expiration, excluding initial auth checks, login, and company branding
     if (result.error.status === 401 && !isPublicOrAuthEndpoint) {
       api.dispatch(sessionExpired());
+    } else if (isBackendBoundaryError(result.error)) {
+      const parsed = parseApiError(result.error);
+      api.dispatch(
+        setBackendError({
+          code: parsed.code,
+          message: parsed.detail,
+          status: parsed.status,
+        })
+      );
     }
   }
 

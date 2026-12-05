@@ -27,7 +27,13 @@ import InventoryIcon from '@mui/icons-material/Inventory';
 
 import { ProductPicker } from '../products/ProductPicker';
 import { MoneyText } from '../common/MoneyText';
-import { toFixed2, toFixed3, multiplyMoney } from '../../utils/money';
+import {
+  toFixed2,
+  toFixed3,
+  multiplyMoney,
+  isValidDecimalInput,
+  getNumericFieldError,
+} from '../../utils/money';
 import type { InvoiceLineInput, CalculationLine, InvoiceType } from '../../types/api/invoice';
 import type { Product } from '../../types/api/product';
 
@@ -39,6 +45,8 @@ export interface InvoiceLineEditorProps {
   calculationLines?: CalculationLine[];
   invoiceType?: InvoiceType;
   onChange: (newLines: InvoiceLineInput[]) => void;
+  errors?: Record<string, string>;
+  onClearError?: (path: string) => void;
   disabled?: boolean;
 }
 
@@ -47,6 +55,8 @@ export const InvoiceLineEditor: React.FC<InvoiceLineEditorProps> = ({
   calculationLines = [],
   invoiceType = 'GST',
   onChange,
+  errors,
+  onClearError,
   disabled = false,
 }) => {
   const [catalogPickerIndex, setCatalogPickerIndex] = useState<number | null>(null);
@@ -144,9 +154,9 @@ export const InvoiceLineEditor: React.FC<InvoiceLineEditorProps> = ({
               <TableCell sx={{ width: 40, minWidth: 40, py: 1.5, textAlign: 'center' }}>#</TableCell>
               <TableCell sx={{ minWidth: 280, py: 1.5 }}>Description of Goods</TableCell>
               <TableCell sx={{ width: 120, minWidth: 110, py: 1.5 }}>HSN/SAC</TableCell>
-              <TableCell sx={{ width: 110, minWidth: 100, py: 1.5, textAlign: 'right' }}>Quantity</TableCell>
+              <TableCell sx={{ width: 135, minWidth: 120, py: 1.5, textAlign: 'right' }}>Quantity</TableCell>
               <TableCell sx={{ width: 105, minWidth: 95, py: 1.5 }}>Unit</TableCell>
-              <TableCell sx={{ width: 130, minWidth: 120, py: 1.5, textAlign: 'right' }}>Rate (₹)</TableCell>
+              <TableCell sx={{ width: 145, minWidth: 130, py: 1.5, textAlign: 'right' }}>Rate (₹)</TableCell>
               {isGst && <TableCell sx={{ width: 100, minWidth: 90, py: 1.5 }}>GST %</TableCell>}
               <TableCell align="right" sx={{ width: 130, minWidth: 120, py: 1.5 }}>Amount (₹)</TableCell>
               {!disabled && <TableCell align="center" sx={{ width: 80, minWidth: 80, py: 1.5 }}>Actions</TableCell>}
@@ -163,8 +173,20 @@ export const InvoiceLineEditor: React.FC<InvoiceLineEditorProps> = ({
               </TableRow>
             ) : (
               lines.map((line, idx) => {
+                const qtyLiveError = !disabled
+                  ? getNumericFieldError(line.quantity, { allowZero: false })
+                  : undefined;
+                const rateLiveError = !disabled
+                  ? getNumericFieldError(line.rate, { allowZero: true, allowEmpty: true })
+                  : undefined;
+                const qtyError = qtyLiveError || errors?.[`lines.${idx}.quantity`];
+                const rateError = rateLiveError || errors?.[`lines.${idx}.rate`];
+
                 const calcLine = calculationLines[idx];
-                const fallbackTotal = multiplyMoney(line.quantity || '0', line.rate || '0');
+                const fallbackTotal =
+                  qtyLiveError || rateLiveError
+                    ? '0.00'
+                    : multiplyMoney(line.quantity || '0', line.rate || '0');
                 const lineTotal = calcLine?.line_total ?? fallbackTotal;
 
                 return (
@@ -210,16 +232,35 @@ export const InvoiceLineEditor: React.FC<InvoiceLineEditorProps> = ({
                     </TableCell>
 
                     {/* Quantity */}
-                    <TableCell sx={{ width: 110, minWidth: 100 }}>
+                    <TableCell sx={{ width: 135, minWidth: 120 }}>
                       <TextField
                         size="small"
                         fullWidth
                         type="text"
                         disabled={disabled}
                         value={line.quantity}
-                        onChange={(e) => updateLineField(idx, 'quantity', e.target.value)}
-                        onBlur={(e) => updateLineField(idx, 'quantity', toFixed3(e.target.value || '1.000'))}
-                        inputProps={{ style: { textAlign: 'right', fontWeight: 600 } }}
+                        error={Boolean(qtyError)}
+                        helperText={qtyError}
+                        FormHelperTextProps={{
+                          sx: { mx: 0, mt: 0.5, fontSize: '0.7rem', lineHeight: 1.25 },
+                        }}
+                        onChange={(e) => {
+                          updateLineField(idx, 'quantity', e.target.value);
+                          onClearError?.(`lines.${idx}.quantity`);
+                        }}
+                        onBlur={(e) => {
+                          const trimmed = e.target.value.trim();
+                          if (trimmed === '') {
+                            updateLineField(idx, 'quantity', '1.000');
+                          } else if (isValidDecimalInput(trimmed) && Number(trimmed) > 0) {
+                            updateLineField(idx, 'quantity', toFixed3(trimmed));
+                          }
+                        }}
+                        inputProps={{
+                          inputMode: 'decimal',
+                          'aria-label': `Line ${idx + 1} quantity`,
+                          style: { textAlign: 'right', fontWeight: 600 },
+                        }}
                       />
                     </TableCell>
 
@@ -241,16 +282,35 @@ export const InvoiceLineEditor: React.FC<InvoiceLineEditorProps> = ({
                     </TableCell>
 
                     {/* Rate */}
-                    <TableCell sx={{ width: 130, minWidth: 120 }}>
+                    <TableCell sx={{ width: 145, minWidth: 130 }}>
                       <TextField
                         size="small"
                         fullWidth
                         type="text"
                         disabled={disabled}
                         value={line.rate}
-                        onChange={(e) => updateLineField(idx, 'rate', e.target.value)}
-                        onBlur={(e) => updateLineField(idx, 'rate', toFixed2(e.target.value || '0.00'))}
-                        inputProps={{ style: { textAlign: 'right', fontWeight: 600 } }}
+                        error={Boolean(rateError)}
+                        helperText={rateError}
+                        FormHelperTextProps={{
+                          sx: { mx: 0, mt: 0.5, fontSize: '0.7rem', lineHeight: 1.25 },
+                        }}
+                        onChange={(e) => {
+                          updateLineField(idx, 'rate', e.target.value);
+                          onClearError?.(`lines.${idx}.rate`);
+                        }}
+                        onBlur={(e) => {
+                          const trimmed = e.target.value.trim();
+                          if (trimmed === '') {
+                            updateLineField(idx, 'rate', '0.00');
+                          } else if (isValidDecimalInput(trimmed) && Number(trimmed) >= 0) {
+                            updateLineField(idx, 'rate', toFixed2(trimmed));
+                          }
+                        }}
+                        inputProps={{
+                          inputMode: 'decimal',
+                          'aria-label': `Line ${idx + 1} rate`,
+                          style: { textAlign: 'right', fontWeight: 600 },
+                        }}
                       />
                     </TableCell>
 
