@@ -1,9 +1,10 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { Box, Typography, Button, Paper } from '@mui/material';
-import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
+import { FrontendErrorScreen } from './FrontendErrorScreen';
+import { MESSAGES } from '../../constants/messages';
 
 interface Props {
   children: ReactNode;
+  onBack?: () => void;
 }
 
 interface State {
@@ -24,52 +25,35 @@ export class ErrorBoundary extends Component<Props, State> {
   public override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     // Log to reporting service if available
     if (process.env.NODE_ENV !== 'production') {
-      // In dev environment only
       void error;
       void errorInfo;
     }
   }
 
-  private handleReset = () => {
+  private handleBack = () => {
     this.setState({ hasError: false, error: undefined });
-    window.location.reload();
+    if (this.props.onBack) {
+      this.props.onBack();
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      if (window.history.length > 1) {
+        window.history.back();
+      } else {
+        window.location.assign('/');
+      }
+    }
   };
 
   public override render() {
     if (this.state.hasError) {
       return (
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            minHeight: '100vh',
-            p: 3,
-            backgroundColor: 'background.default',
-          }}
-        >
-          <Paper
-            sx={{
-              p: 4,
-              maxWidth: 500,
-              textAlign: 'center',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-            }}
-          >
-            <ErrorOutlineIcon color="error" sx={{ fontSize: 64, mb: 2 }} />
-            <Typography variant="h5" gutterBottom fontWeight={600}>
-              Something went wrong
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-              An unexpected application error occurred. You can reload the page to try again.
-            </Typography>
-            <Button variant="contained" color="primary" onClick={this.handleReset}>
-              Reload Application
-            </Button>
-          </Paper>
-        </Box>
+        <FrontendErrorScreen
+          errorMessage={this.state.error?.message || MESSAGES.general.unexpectedError}
+          errorName={this.state.error?.name}
+          onBack={this.handleBack}
+        />
       );
     }
 

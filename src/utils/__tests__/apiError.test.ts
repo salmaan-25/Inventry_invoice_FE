@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseApiError, resolveApiError } from '../apiError';
+import { isBackendBoundaryError, parseApiError, resolveApiError } from '../apiError';
 import { API_ERROR_CODE } from '../../constants/apiErrorCodes';
 
 describe('parseApiError util', () => {
@@ -150,5 +150,37 @@ describe('parseApiError util', () => {
     expect(parsed.code).toBe('INVALID_DATE_RANGE');
     expect(parsed.detail).toBe("Both 'from' and 'to' dates are required in YYYY-MM-DD format.");
     expect(parsed.status).toBe(400);
+  });
+
+  it('handles PARSING_ERROR with HTML payload without exposing raw HTML', () => {
+    const error = {
+      status: 'PARSING_ERROR',
+      originalStatus: 502,
+      data: '<!DOCTYPE html><html><body><h1>502 Bad Gateway</h1></body></html>',
+      error: 'SyntaxError: Unexpected token <',
+    };
+
+    const parsed = parseApiError(error);
+    expect(parsed.status).toBe(502);
+    expect(parsed.detail).toBe('Server error. Please try again later.');
+  });
+});
+
+describe('isBackendBoundaryError util', () => {
+  it('returns true for 5xx, FETCH_ERROR, TIMEOUT_ERROR, and 5xx/200 PARSING_ERROR', () => {
+    expect(isBackendBoundaryError({ status: 500 })).toBe(true);
+    expect(isBackendBoundaryError({ status: 503 })).toBe(true);
+    expect(isBackendBoundaryError({ status: 'FETCH_ERROR', error: 'TypeError: Failed to fetch' })).toBe(true);
+    expect(isBackendBoundaryError({ status: 'TIMEOUT_ERROR' })).toBe(true);
+    expect(isBackendBoundaryError({ status: 'PARSING_ERROR', originalStatus: 502 })).toBe(true);
+  });
+
+  it('returns false for 4xx client/validation errors and AbortError', () => {
+    expect(isBackendBoundaryError({ status: 400 })).toBe(false);
+    expect(isBackendBoundaryError({ status: 401 })).toBe(false);
+    expect(isBackendBoundaryError({ status: 403 })).toBe(false);
+    expect(isBackendBoundaryError({ status: 404 })).toBe(false);
+    expect(isBackendBoundaryError({ status: 'FETCH_ERROR', error: 'AbortError: Aborted' })).toBe(false);
+    expect(isBackendBoundaryError({ status: 'PARSING_ERROR', originalStatus: 401 })).toBe(false);
   });
 });

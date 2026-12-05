@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { quantityStringSchema, moneyStringSchema } from './common';
 import { MESSAGES } from '../constants/messages';
+import { isValidDecimalInput } from '../utils/money';
 
 export const invoiceLineSchema = z.object({
   product: z.number().nullable().optional(),
@@ -20,7 +21,13 @@ export const invoiceFormSchema = z.object({
   customer: z.number().min(1, 'Customer selection is required.'),
   invoice_date: z.string().min(1, MESSAGES.validation.required),
   invoice_type: z.enum(['GST', 'NON_GST']).default('GST'),
-  advance_amount: z.string().optional(),
+  advance_amount: z
+    .string()
+    .trim()
+    .optional()
+    .refine((val) => !val || (isValidDecimalInput(val) && Number(val) >= 0), {
+      message: 'Enter a valid amount (numbers only, 0 or greater).',
+    }),
   notes: z.string().trim().optional(),
 
   // Consignee fields

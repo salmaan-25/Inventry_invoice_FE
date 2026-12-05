@@ -70,4 +70,28 @@ describe('invoice schemas', () => {
     const result = invoiceFormSchema.safeParse(invalidInvoice);
     expect(result.success).toBe(false);
   });
+
+  it('rejects alphabetic values in quantity, rate, and advance_amount', () => {
+    const invalidNumericInvoice = {
+      customer: 1,
+      invoice_date: '2026-11-20',
+      payment_terms: 'Immediate',
+      advance_amount: 'abc',
+      lines: [
+        {
+          product: 1,
+          quantity: 'xyz',
+          rate: 'not-a-number',
+        },
+      ],
+    };
+    const result = invoiceFormSchema.safeParse(invalidNumericInvoice);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      const paths = result.error.errors.map((e) => e.path.join('.'));
+      expect(paths).toContain('advance_amount');
+      expect(paths).toContain('lines.0.quantity');
+      expect(paths).toContain('lines.0.rate');
+    }
+  });
 });
