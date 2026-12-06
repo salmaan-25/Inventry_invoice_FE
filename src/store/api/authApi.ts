@@ -38,7 +38,7 @@ export const authApi = baseApi.injectEndpoints({
         }
         return response;
       },
-      invalidatesTags: [API_TAGS.AUTH],
+      invalidatesTags: (result) => (result ? [API_TAGS.AUTH] : []),
     }),
     logout: builder.mutation<LogoutResponse, void>({
       query: () => ({

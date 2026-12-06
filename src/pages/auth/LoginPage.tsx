@@ -146,10 +146,10 @@ export const LoginPage: React.FC = () => {
       const parsed = parseLoginError(err);
       setGeneralError(parsed.message);
 
-      if (parsed.remainingAttempts !== null && parsed.maxAttempts !== null) {
+      if (parsed.remainingAttempts !== null) {
         setAttemptStatus({
           remaining: parsed.remainingAttempts,
-          max: parsed.maxAttempts,
+          max: parsed.maxAttempts ?? 5,
         });
       } else if (parsed.isFrozen) {
         setAttemptStatus((prev) => (prev ? { ...prev, remaining: 0 } : null));

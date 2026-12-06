@@ -61,8 +61,8 @@ describe('LoginPage failed attempts & freeze flow', () => {
     localStorage.clear();
   });
 
-  it('displays remaining attempts message and indicator on 400 failed attempts 1-4', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+  it('displays remaining attempts message and indicator on 400 failed attempts 1-4 without triggering auth/me refetch', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           code: 'VALIDATION_ERROR',
@@ -88,6 +88,7 @@ describe('LoginPage failed attempts & freeze flow', () => {
       expect(screen.getByTestId('login-error-alert')).toBeTruthy();
     });
 
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(
       screen.getByText(
         'Invalid credentials. Please try again. 4 attempts remaining before login freezes.'
