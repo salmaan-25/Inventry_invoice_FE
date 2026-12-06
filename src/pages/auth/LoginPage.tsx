@@ -9,7 +9,11 @@ import {
   InputAdornment,
   IconButton,
   Alert,
+  AlertTitle,
+  LinearProgress,
+  Stack,
 } from '@mui/material';
+import LockClockIcon from '@mui/icons-material/LockClock';
 import Visibility from '@mui/icons-material/Visibility';
 import VisibilityOff from '@mui/icons-material/VisibilityOff';
 import { useNavigate, useLocation } from 'react-router-dom';
@@ -24,8 +28,13 @@ import { useAuth } from '../../hooks/useAuth';
 import { useNotify } from '../../hooks/useNotify';
 import { ROUTES } from '../../constants/routes';
 import { MESSAGES } from '../../constants/messages';
-import { API_ERROR_CODE } from '../../constants/apiErrorCodes';
-import { parseApiError } from '../../utils/apiError';
+import {
+  clearLoginFreeze,
+  formatCountdown,
+  loadLoginFreeze,
+  parseLoginError,
+  saveLoginFreeze,
+} from '../../utils/loginFreeze';
 
 // Read cached branding from localStorage — no API call needed on the login page
 const getCachedBranding = () => {
@@ -56,8 +65,27 @@ export const LoginPage: React.FC = () => {
 
   const [login, { isLoading }] = useLoginMutation();
   const [showPassword, setShowPassword] = useState(false);
-  const [generalError, setGeneralError] = useState<string | null>(null);
-  const [throttledSeconds, setThrottledSeconds] = useState(0);
+
+  const [initialFreeze] = useState(() => loadLoginFreeze());
+  const [freezeUntilMs, setFreezeUntilMs] = useState<number | null>(
+    () => initialFreeze?.freezeUntilMs ?? null
+  );
+  const [remainingFreezeSeconds, setRemainingFreezeSeconds] = useState<number>(() =>
+    initialFreeze
+      ? Math.max(0, Math.ceil((initialFreeze.freezeUntilMs - Date.now()) / 1000))
+      : 0
+  );
+  const [generalError, setGeneralError] = useState<string | null>(
+    () => initialFreeze?.message ?? null
+  );
+  const [attemptStatus, setAttemptStatus] = useState<{
+    remaining: number;
+    max: number;
+  } | null>(() =>
+    initialFreeze && initialFreeze.maxAttempts
+      ? { remaining: 0, max: initialFreeze.maxAttempts }
+      : null
+  );
 
   const methods = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -78,36 +106,77 @@ export const LoginPage: React.FC = () => {
     }
   }, [isAuthenticated, navigate, targetPath]);
 
-  // Countdown timer when throttled
+  // Live timestamp-backed freeze countdown timer
   useEffect(() => {
-    if (throttledSeconds <= 0) return;
-    const timer = setInterval(() => {
-      setThrottledSeconds((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
+    if (freezeUntilMs === null) return;
+
+    const updateRemaining = () => {
+      const next = Math.max(0, Math.ceil((freezeUntilMs - Date.now()) / 1000));
+      setRemainingFreezeSeconds(next);
+
+      if (next <= 0) {
+        setFreezeUntilMs(null);
+        setGeneralError(null);
+        setAttemptStatus(null);
+        clearLoginFreeze();
+      }
+    };
+
+    updateRemaining();
+    const timer = setInterval(updateRemaining, 1000);
     return () => clearInterval(timer);
-  }, [throttledSeconds]);
+  }, [freezeUntilMs]);
+
+  const isFrozen = remainingFreezeSeconds > 0;
 
   const onSubmit = async (values: LoginFormValues) => {
+    if (isFrozen) return;
     setGeneralError(null);
+
     try {
       const user = await login(values).unwrap();
+      clearLoginFreeze();
+      setFreezeUntilMs(null);
+      setRemainingFreezeSeconds(0);
+      setAttemptStatus(null);
       dispatch(setCredentials(user));
       notifySuccess(MESSAGES.auth.loginSuccess);
       navigate(targetPath, { replace: true });
     } catch (err: unknown) {
-      const parsed = parseApiError(err);
-      if (parsed.code === API_ERROR_CODE.THROTTLED) {
-        setThrottledSeconds(60);
-        setGeneralError(MESSAGES.auth.throttled);
-      } else if (parsed.status === 400 || parsed.status === 401) {
-        setGeneralError(MESSAGES.auth.invalidCredentials);
+      const parsed = parseLoginError(err);
+      setGeneralError(parsed.message);
+
+      if (parsed.remainingAttempts !== null && parsed.maxAttempts !== null) {
+        setAttemptStatus({
+          remaining: parsed.remainingAttempts,
+          max: parsed.maxAttempts,
+        });
+      } else if (parsed.isFrozen) {
+        setAttemptStatus((prev) => (prev ? { ...prev, remaining: 0 } : null));
       } else {
-        setGeneralError(parsed.detail || MESSAGES.general.unexpectedError);
+        setAttemptStatus(null);
+      }
+
+      if (parsed.isFrozen && parsed.freezeSeconds > 0) {
+        const persisted = saveLoginFreeze(
+          parsed.freezeSeconds,
+          parsed.message,
+          parsed.maxAttempts
+        );
+        if (persisted) {
+          setFreezeUntilMs(persisted.freezeUntilMs);
+          setRemainingFreezeSeconds(parsed.freezeSeconds);
+        }
       }
     }
   };
 
-  const isSubmitDisabled = isLoading || throttledSeconds > 0;
+  const isSubmitDisabled = isLoading || isFrozen;
+  const formattedCountdown = formatCountdown(remainingFreezeSeconds);
+  const attemptsPercent =
+    attemptStatus && attemptStatus.max > 0
+      ? Math.max(0, Math.min(100, (attemptStatus.remaining / attemptStatus.max) * 100))
+      : 0;
 
   return (
     <AuthLayout>
@@ -132,10 +201,56 @@ export const LoginPage: React.FC = () => {
         </Typography>
       </Box>
 
-      {generalError && (
-        <Alert severity="error" sx={{ width: '100%', mb: 2 }}>
-          {generalError}
+      {isFrozen ? (
+        <Alert
+          severity="error"
+          icon={<LockClockIcon />}
+          sx={{ width: '100%', mb: 2.5 }}
+          data-testid="login-freeze-alert"
+        >
+          <AlertTitle sx={{ fontWeight: 700 }}>Login Temporarily Frozen</AlertTitle>
+          <Typography variant="body2" sx={{ mb: 1 }}>
+            {generalError || MESSAGES.auth.throttled}
+          </Typography>
+          <Typography
+            variant="caption"
+            fontWeight={700}
+            data-testid="login-freeze-countdown"
+            sx={{ display: 'block' }}
+          >
+            Try again in {formattedCountdown}
+          </Typography>
         </Alert>
+      ) : (
+        generalError && (
+          <Alert
+            severity={attemptStatus && attemptStatus.remaining <= 1 ? 'warning' : 'error'}
+            sx={{ width: '100%', mb: 2.5 }}
+            data-testid="login-error-alert"
+          >
+            <Typography variant="body2">{generalError}</Typography>
+            {attemptStatus && (
+              <Box sx={{ mt: 1.25 }}>
+                <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
+                  <Typography
+                    variant="caption"
+                    fontWeight={700}
+                    data-testid="login-attempts-indicator"
+                  >
+                    {attemptStatus.remaining} of {attemptStatus.max}{' '}
+                    {attemptStatus.remaining === 1 ? 'attempt' : 'attempts'} remaining
+                  </Typography>
+                </Stack>
+                <LinearProgress
+                  variant="determinate"
+                  value={attemptsPercent}
+                  color={attemptStatus.remaining <= 1 ? 'warning' : 'error'}
+                  sx={{ height: 6, borderRadius: 3 }}
+                />
+              </Box>
+            )}
+          </Alert>
+        )
       )}
 
       <FormProvider {...methods}>
@@ -149,8 +264,8 @@ export const LoginPage: React.FC = () => {
             name="username"
             label="Username"
             autoComplete="username"
-            autoFocus
-            disabled={isLoading}
+            autoFocus={!isFrozen}
+            disabled={isSubmitDisabled}
             sx={{ mb: 2 }}
           />
 
@@ -159,12 +274,13 @@ export const LoginPage: React.FC = () => {
             label="Password"
             type={showPassword ? 'text' : 'password'}
             autoComplete="current-password"
-            disabled={isLoading}
+            disabled={isSubmitDisabled}
             InputProps={{
               endAdornment: (
                 <InputAdornment position="end">
                   <IconButton
                     aria-label="toggle password visibility"
+                    disabled={isSubmitDisabled}
                     onClick={() => setShowPassword((prev) => !prev)}
                     edge="end"
                   >
@@ -183,12 +299,16 @@ export const LoginPage: React.FC = () => {
             color="primary"
             disabled={isSubmitDisabled}
             startIcon={
-              isLoading ? <CircularProgress size={16} color="inherit" /> : undefined
+              isFrozen ? (
+                <LockClockIcon />
+              ) : isLoading ? (
+                <CircularProgress size={16} color="inherit" />
+              ) : undefined
             }
             sx={{ py: 1.2 }}
           >
-            {throttledSeconds > 0
-              ? `Wait ${throttledSeconds}s`
+            {isFrozen
+              ? `Frozen (${formattedCountdown})`
               : isLoading
                 ? 'Signing In...'
                 : 'Sign In'}

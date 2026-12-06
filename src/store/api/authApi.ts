@@ -23,6 +23,21 @@ export const authApi = baseApi.injectEndpoints({
         method: 'POST',
         body: credentials,
       }),
+      transformErrorResponse: (response, meta) => {
+        const retryHeader = meta?.response?.headers.get('Retry-After');
+        if (
+          retryHeader &&
+          /^\d+$/.test(retryHeader.trim()) &&
+          response &&
+          typeof response === 'object'
+        ) {
+          return {
+            ...response,
+            retryAfterSeconds: Number(retryHeader.trim()),
+          };
+        }
+        return response;
+      },
       invalidatesTags: [API_TAGS.AUTH],
     }),
     logout: builder.mutation<LogoutResponse, void>({
